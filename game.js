@@ -2,6 +2,8 @@
 // Highly object-oriented and structured for readability
 
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160/build/three.module.js';
+import { OBJLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/loaders/OBJLoader.js';
+import { MTLLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/loaders/MTLLoader.js';
 
 ///////////////////////////
 // Core Game Class
@@ -273,6 +275,10 @@ class Obstacle {
         this.mesh = this.createMesh();
         this.mesh.position.set(x, type === 'barrier' ? 1 : 0.75, z);
         this.game.scene.add(this.mesh);
+
+        if (type === 'train') {
+            this.loadTrainModel();
+        }
     }
 
     createMesh() {
@@ -282,9 +288,36 @@ class Obstacle {
             return new THREE.Mesh(geometry, material);
         }
 
-        const geometry = new THREE.BoxGeometry(3, 1.5, 3);
-        const material = new THREE.MeshStandardMaterial({ color: 0x4444ff });
-        return new THREE.Mesh(geometry, material);
+        return new THREE.Group();
+    }
+
+    loadTrainModel() {
+        const mtlLoader = new MTLLoader();
+        mtlLoader.setPath('./assets/train/');
+        mtlLoader.setResourcePath('./assets/train/');
+        mtlLoader.load('Subway.mtl', (materials) => {
+            materials.preload();
+
+            const objLoader = new OBJLoader();
+            objLoader.setMaterials(materials);
+            objLoader.setPath('./assets/train/');
+            objLoader.load('Subway.obj', (object) => {
+                object.scale.set(0.1, 0.1, 0.1);
+                object.rotation.y = Math.PI;
+                object.position.copy(this.mesh.position);
+                object.position.y = 0.75;
+                object.traverse((child) => {
+                    if (child.isMesh) {
+                        child.material.side = THREE.DoubleSide;
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                    }
+                });
+                this.game.scene.remove(this.mesh);
+                this.game.scene.add(object);
+                this.mesh = object;
+            });
+        });
     }
 
     update(delta) {
