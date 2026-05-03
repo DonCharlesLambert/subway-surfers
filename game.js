@@ -105,6 +105,7 @@ class Game {
 
     update(delta) {
         if (this.paused) {
+            this.player.update(delta)
             return;
         }
         this.entities.forEach(entity => entity.update(delta));
@@ -140,6 +141,8 @@ class Game {
         this.player.velocityY = 0;
         this.player.isGrounded = true;
         this.player.mesh.position.set(0, this.player.groundY, 0);
+        this.player.stunAction.stop();
+        this.player.jogAction.play();
 
         this.obstacleManager.obstacles.forEach(obstacle => this.scene.remove(obstacle.mesh));
         this.obstacleManager.obstacles = [];
@@ -222,6 +225,16 @@ class Player {
                 const jumpClip = jumpObject.animations[0];
                 this.jumpAction = this.mixer.clipAction(jumpClip);
             });
+            
+            // Load stun animation
+            const stunLoader = new FBXLoader();
+            stunLoader.setPath('./assets/trump/');
+            stunLoader.load('stun.fbx', (stunObject) => {
+                const stunClip = stunObject.animations[0];
+                this.stunAction = this.mixer.clipAction(stunClip);
+                this.stunAction.setLoop(THREE.LoopOnce);
+                this.stunAction.clampWhenFinished = true;
+            });
         });
     }
 
@@ -244,6 +257,17 @@ class Player {
                 this.jumpAction.play();
             }
         }
+    }
+
+    stun(){
+        if (this.jogAction) {
+            this.jogAction.stop();
+        }
+        if (this.jumpAction) {
+            this.jumpAction.stop();
+        }
+        this.stunAction.play();
+
     }
 
     update(delta) {
@@ -356,6 +380,7 @@ class ObstacleManager {
             obstacle.update(delta);
             const obstacleBox = new THREE.Box3().setFromObject(obstacle.mesh);
             if (playerBox.intersectsBox(obstacleBox)) {
+                this.game.player.stun();
                 this.game.pause();
                 return;
             }
