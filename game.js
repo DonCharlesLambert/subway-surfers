@@ -254,7 +254,7 @@ class TrackManager {
             z = 0;
         } else {
             const last = this.segments[this.segments.length - 1];
-            z = last.mesh.position.z - this.segmentLength;
+            z = last.mesh.position.z - this.segmentLength; // slight overlap to prevent gaps
         }
         const segment = new TrackSegment(this.game, z);
         this.segments.push(segment);
@@ -285,7 +285,7 @@ class ObstacleManager {
         this.obstacles = [];
         this.spawnTimer = 0;
         this.spawnInterval = 2;
-        this.spawnDistance = -150;
+        this.spawnDistance = -50;
         this.lanes = [-2, 0, 2];
     }
 
@@ -380,31 +380,32 @@ class Obstacle {
     }
 
     loadBarrierModel() {
-        const mtlLoader = new MTLLoader();
-        mtlLoader.setPath('./assets/b2/');
-        mtlLoader.setResourcePath('./assets/b2/');
-        mtlLoader.load(`barrier.mtl`, (materials) => {
-            materials.preload();
+        const loader = new GLTFLoader();
+        loader.setPath('./assets/barrier/');
 
-            const objLoader = new OBJLoader();
-            objLoader.setMaterials(materials);
-            objLoader.setPath('./assets/b2/');
-            objLoader.load(`barrier.obj`, (object) => {
-                object.scale.set(0.3, 0.3, 0.3);
-                object.rotation.y = -Math.PI/2;
-                object.position.copy(this.mesh.position);
-                object.position.y = 1;
-                object.traverse((child) => {
-                    if (child.isMesh) {
+        loader.load('barrier.glb', (gltf) => {
+            const object = gltf.scene;
+
+            object.scale.set(0.4, 0.4, 0.4);
+            object.position.x += 10;
+            object.rotation.y = -Math.PI / 2;
+            object.position.copy(this.mesh.position);
+            object.position.y = 1;
+
+            object.traverse((child) => {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+
+                    if (child.material) {
                         child.material.side = THREE.DoubleSide;
-                        child.castShadow = true;
-                        child.receiveShadow = true;
                     }
-                });
-                this.game.scene.remove(this.mesh);
-                this.game.scene.add(object);
-                this.mesh = object;
+                }
             });
+
+            this.game.scene.remove(this.mesh);
+            this.game.scene.add(object);
+            this.mesh = object;
         });
     }
 
