@@ -18,6 +18,7 @@ class Game {
 
         this.clock = new THREE.Clock();
         this.score = 0;
+        this.coins = 0;
         this.paused = false;
 
         this.entities = [];
@@ -29,10 +30,12 @@ class Game {
         this.initOverlayUI();
 
         this.player = new Player(this);
-        this.trackManager = new TrackManager(this);
+        this.coinManager = new CoinManager(this);
         this.obstacleManager = new ObstacleManager(this);
+        this.trackManager = new TrackManager(this);
 
         this.addEntity(this.player);
+        this.addEntity(this.coinManager);
         this.addEntity(this.trackManager);
         this.addEntity(this.obstacleManager);
 
@@ -89,6 +92,11 @@ class Game {
         this.scoreEl.id = 'score';
         this.scoreEl.textContent = 'Score: 0';
         document.body.appendChild(this.scoreEl);
+
+        this.coinEl = document.createElement('div');
+        this.coinEl.id = 'coins';
+        this.coinEl.textContent = 'Coins: 0';
+        document.body.appendChild(this.coinEl);
     }
 
     addEntity(entity) {
@@ -123,7 +131,9 @@ class Game {
     restart() {
         this.paused = false;
         this.score = 0;
+        this.coins = 0;
         this.scoreEl.textContent = 'Score: 0';
+        this.coinEl.textContent = 'Files: 0';
         this.gameOverEl.classList.add('hidden');
 
         this.player.lane = 0;
@@ -135,6 +145,10 @@ class Game {
         this.obstacleManager.obstacles = [];
         this.obstacleManager.spawnTimer = 0;
         this.obstacleManager.spawnInterval = 2;
+
+        this.coinManager.coins.forEach(coin => this.scene.remove(coin.mesh));
+        this.coinManager.coins = [];
+        this.coinManager.spawnTimer = 0;
     }
 
     animate() {
@@ -195,10 +209,19 @@ class Player {
             this.mixer = new THREE.AnimationMixer(object);
             const action = this.mixer.clipAction(object.animations[0]);
             action.play();
+            this.jogAction = action;
 
             this.game.scene.remove(this.mesh);
             this.game.scene.add(object);
             this.mesh = object;
+
+            // Load jump animation
+            const jumpLoader = new FBXLoader();
+            jumpLoader.setPath('./assets/trump/');
+            jumpLoader.load('jump.fbx', (jumpObject) => {
+                const jumpClip = jumpObject.animations[0];
+                this.jumpAction = this.mixer.clipAction(jumpClip);
+            });
         });
     }
 
@@ -214,6 +237,12 @@ class Player {
         if (this.isGrounded) {
             this.velocityY = this.jumpPower;
             this.isGrounded = false;
+            if (this.jogAction) {
+                this.jogAction.stop();
+            }
+            if (this.jumpAction) {
+                this.jumpAction.play();
+            }
         }
     }
 
@@ -228,6 +257,12 @@ class Player {
             this.mesh.position.y = this.groundY;
             this.velocityY = 0;
             this.isGrounded = true;
+            if (this.jumpAction) {
+                this.jumpAction.stop();
+            }
+            if (this.jogAction) {
+                this.jogAction.play();
+            }
         }
         this.mixer.update(delta);
     }
@@ -239,10 +274,12 @@ class Player {
 class TrackManager {
     constructor(game) {
         this.game = game;
+        this.game.trackManager = this; // Allow access from other classes
         this.segments = [];
         this.segmentLength = 293.2330078125;
         this.speed = 10; // Move backwards
         this.nextSpawnZ = 0;
+        this.lanes = [-2, 0, 2]; // Lane positions
         for (let i = 0; i < 3; i++) {
             this.spawnSegment();
         }
@@ -254,10 +291,25 @@ class TrackManager {
             z = 0;
         } else {
             const last = this.segments[this.segments.length - 1];
-            z = last.mesh.position.z - this.segmentLength; // slight overlap to prevent gaps
+            z = last.mesh.position.z - this.segmentLength + 10; // Add overlap to prevent gaps
         }
         const segment = new TrackSegment(this.game, z);
         this.segments.push(segment);
+
+        // Spawn coin and obstacle for this segment
+        const coinLane = Math.random() < 0.8 ? this.lanes[Math.floor(Math.random() * this.lanes.length)] : null;
+        if (coinLane !== null) {
+            this.game.coinManager.spawnCoinAt(z - this.segmentLength / 2, coinLane);
+        }
+
+        if (Math.random() < 0.5) { // 50% chance for obstacle per segment
+            let obstacleLane;
+            do {
+                obstacleLane = this.lanes[Math.floor(Math.random() * this.lanes.length)];
+            } while (obstacleLane === coinLane); // Avoid same lane as coin
+            const obstacleZ = z - this.segmentLength / 4; // Different position than coin
+            this.game.obstacleManager.spawnObstacleAt(obstacleZ, obstacleLane);
+        }
     }
 
     update(delta) {
@@ -282,6 +334,7 @@ class TrackManager {
 class ObstacleManager {
     constructor(game) {
         this.game = game;
+        this.game.obstacleManager = this; // Allow access from other classes
         this.obstacles = [];
         this.spawnTimer = 0;
         this.spawnInterval = 2;
@@ -321,6 +374,12 @@ class ObstacleManager {
         const lane = this.lanes[Math.floor(Math.random() * this.lanes.length)];
         const type = Math.random() < 0.6 ? 'barrier' : 'train';
         const z = this.spawnDistance - Math.random() * 50;
+        const obstacle = new Obstacle(this.game, lane, z, type);
+        this.obstacles.push(obstacle);
+    }
+
+    spawnObstacleAt(z, lane) {
+        const type = Math.random() < 0.6 ? 'barrier' : 'train';
         const obstacle = new Obstacle(this.game, lane, z, type);
         this.obstacles.push(obstacle);
     }
@@ -411,6 +470,121 @@ class Obstacle {
 
     update(delta) {
         this.mesh.position.z += this.speed * delta;
+    }
+}
+
+///////////////////////////
+// Coin Manager
+///////////////////////////
+class CoinManager {
+    constructor(game) {
+        this.game = game;
+        this.coins = [];
+        this.spawnTimer = 0;
+        this.spawnInterval = 2;
+        this.spawnDistance = -50;
+        this.lanes = [-2, 0, 2];
+    }
+
+    update(delta) {
+        // Coins are spawned per track segment, not randomly
+        // this.spawnTimer += delta;
+        // if (this.spawnTimer >= this.spawnInterval) {
+        //     this.spawnTimer = 0;
+        //     this.spawnInterval = THREE.MathUtils.randFloat(1.5, 3.0);
+        //     this.spawnCoin();
+        // }
+
+        const playerBox = new THREE.Box3().setFromObject(this.game.player.mesh);
+
+        for (const coin of this.coins) {
+            coin.update(delta);
+            const coinBox = new THREE.Box3().setFromObject(coin.mesh);
+            if (playerBox.intersectsBox(coinBox)) {
+                this.collectCoin(coin);
+                return;
+            }
+        }
+
+        this.coins = this.coins.filter(coin => {
+            if (coin.mesh.position.z > 20) {
+                this.game.scene.remove(coin.mesh);
+                return false;
+            }
+            return true;
+        });
+    }
+
+    spawnCoin() {
+        const lane = this.lanes[Math.floor(Math.random() * this.lanes.length)];
+        const z = this.spawnDistance - Math.random() * 50;
+        const coin = new Coin(this.game, lane, z);
+        this.coins.push(coin);
+    }
+
+    spawnCoinAt(z, lane) {
+        const coin = new Coin(this.game, lane, z);
+        this.coins.push(coin);
+    }
+
+    collectCoin(coin) {
+        this.game.coins++;
+        this.game.coinEl.textContent = `Files: ${this.game.coins}`;
+        this.game.scene.remove(coin.mesh);
+        this.coins = this.coins.filter(c => c !== coin);
+    }
+}
+
+///////////////////////////
+// Coin
+///////////////////////////
+class Coin {
+    constructor(game, x, z) {
+        this.game = game;
+        this.speed = 10;
+
+        this.mesh = this.createMesh();
+        this.mesh.position.set(x, 1.5, z);
+        this.game.scene.add(this.mesh);
+
+        this.loadCoinModel();
+    }
+
+    createMesh() {
+        return new THREE.Group();
+    }
+
+    loadCoinModel() {
+        const loader = new GLTFLoader();
+        loader.setPath('./assets/coins/');
+
+        loader.load('files.glb', (gltf) => {
+            const object = gltf.scene;
+
+            object.scale.set(4, 4, 4);
+            object.position.copy(this.mesh.position);
+            object.position.y = 1.5;
+
+            object.traverse((child) => {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                    if (child.material) {
+                        child.material.side = THREE.DoubleSide;
+                    }
+                }
+            });
+
+            this.game.scene.remove(this.mesh);
+            this.game.scene.add(object);
+            this.mesh = object;
+        });
+    }
+
+    update(delta) {
+        this.mesh.position.z += this.speed * delta;
+        // Rotate the coin for visual effect
+        this.mesh.rotation.y += delta * 2;
     }
 }
 
