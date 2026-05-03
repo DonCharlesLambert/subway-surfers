@@ -4,6 +4,8 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160/build/three.module.js';
 import { OBJLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/loaders/MTLLoader.js';
+import { FBXLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160/examples/jsm/loaders/GLTFLoader.js';
 
 ///////////////////////////
 // Core Game Class
@@ -51,12 +53,31 @@ class Game {
     }
 
     initLighting() {
-        const light = new THREE.DirectionalLight(0xffffff, 1);
-        light.position.set(5, 10, 7);
-        this.scene.add(light);
+        // Main directional light from above-front (creates shadows and depth)
+        const mainLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        mainLight.position.set(10, 15, 10);
+        mainLight.castShadow = true;
+        mainLight.shadow.mapSize.width = 2048;
+        mainLight.shadow.mapSize.height = 2048;
+        mainLight.shadow.camera.far = 500;
+        mainLight.shadow.camera.left = -50;
+        mainLight.shadow.camera.right = 50;
+        mainLight.shadow.camera.top = 50;
+        mainLight.shadow.camera.bottom = -50;
+        this.scene.add(mainLight);
 
-        const ambient = new THREE.AmbientLight(0x404040);
+        // Fill light from back (reduces harsh shadows)
+        const fillLight = new THREE.DirectionalLight(0xffffff, 0.5);
+        fillLight.position.set(-10, 10, -10);
+        this.scene.add(fillLight);
+
+        // High ambient light for visibility (Subway Surfers style)
+        const ambient = new THREE.AmbientLight(0xffffff, 0.8);
         this.scene.add(ambient);
+
+        // Slight warm tone with hemispheric light
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.3);
+        this.scene.add(hemiLight);
     }
 
     initCamera() {
@@ -136,17 +157,49 @@ class Player {
         this.isGrounded = true;
         this.jumpPower = 15;
         this.gravity = 30;
-        this.groundY = 2;
+        this.groundY = 0.5;
+        this.mixer = new THREE.AnimationMixer();
 
         this.mesh = this.createMesh();
         this.mesh.position.y = this.groundY;
         this.game.scene.add(this.mesh);
+
+        this.loadPlayerModel();
     }
 
     createMesh() {
-        const geometry = new THREE.BoxGeometry(1, 2, 1);
-        const material = new THREE.MeshStandardMaterial({ color: 0x00ff00 });
-        return new THREE.Mesh(geometry, material);
+        return new THREE.Group();
+    }
+
+    loadPlayerModel() {
+        const loader = new FBXLoader();
+        loader.setPath('./assets/trump/');
+
+        loader.load('jog.fbx', (object) => {
+
+            object.scale.set(0.03, 0.03, 0.03);
+            object.position.copy(this.mesh.position);
+            object.rotation.y = Math.PI;
+
+            // MATERIAL FIX
+            object.traverse((child) => {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                    child.material.transparent = false;
+                    child.material.opacity = 1;
+                }
+            });
+
+            // ANIMATION FIX
+            this.mixer = new THREE.AnimationMixer(object);
+            const action = this.mixer.clipAction(object.animations[0]);
+            action.play();
+
+            this.game.scene.remove(this.mesh);
+            this.game.scene.add(object);
+            this.mesh = object;
+        });
     }
 
     moveLeft() {
@@ -165,7 +218,7 @@ class Player {
     }
 
     update(delta) {
-        const targetX = this.lane * 3;
+        const targetX = this.lane * 2;
         this.mesh.position.x += (targetX - this.mesh.position.x) * 10 * delta;
 
         this.velocityY -= this.gravity * delta;
@@ -176,6 +229,7 @@ class Player {
             this.velocityY = 0;
             this.isGrounded = true;
         }
+        this.mixer.update(delta);
     }
 }
 
@@ -186,29 +240,38 @@ class TrackManager {
     constructor(game) {
         this.game = game;
         this.segments = [];
-        this.segmentLength = 20;
+        this.segmentLength = 293.2330078125;
         this.speed = 10; // Move backwards
-
-        for (let i = 0; i < 5; i++) {
-            this.spawnSegment(i * this.segmentLength);
+        this.nextSpawnZ = 0;
+        for (let i = 0; i < 3; i++) {
+            this.spawnSegment();
         }
     }
 
-    spawnSegment(z) {
+    spawnSegment() {
+        let z;
+        if (this.segments.length === 0) {
+            z = 0;
+        } else {
+            const last = this.segments[this.segments.length - 1];
+            z = last.mesh.position.z - this.segmentLength;
+        }
         const segment = new TrackSegment(this.game, z);
         this.segments.push(segment);
     }
 
     update(delta) {
         this.segments.forEach(segment => segment.update(delta));
+        console.log(this.segmentLength);
 
-        const last = this.segments[this.segments.length - 1];
-        if (last.mesh.position.z < -20) {
-            this.game.scene.remove(last.mesh);
-            this.segments.pop();
+        const first = this.segments[0];
 
-            const firstZ = this.segments[0].mesh.position.z;
-            this.spawnSegment(firstZ + this.segmentLength);
+        // when segment passes camera
+        if (first.mesh.position.z > this.segmentLength * 2) {
+            this.game.scene.remove(first.mesh);
+            this.segments.shift();
+
+            this.spawnSegment();
         }
     }
 }
@@ -223,7 +286,7 @@ class ObstacleManager {
         this.spawnTimer = 0;
         this.spawnInterval = 2;
         this.spawnDistance = -150;
-        this.lanes = [-3, 0, 3];
+        this.lanes = [-2, 0, 2];
     }
 
     update(delta) {
@@ -278,16 +341,12 @@ class Obstacle {
 
         if (type === 'train') {
             this.loadTrainModel();
+        }else{
+            this.loadBarrierModel();
         }
     }
 
     createMesh() {
-        if (this.type === 'barrier') {
-            const geometry = new THREE.BoxGeometry(1, 2, 0.5);
-            const material = new THREE.MeshStandardMaterial({ color: 0xff4444 });
-            return new THREE.Mesh(geometry, material);
-        }
-
         return new THREE.Group();
     }
 
@@ -295,17 +354,46 @@ class Obstacle {
         const mtlLoader = new MTLLoader();
         mtlLoader.setPath('./assets/train/');
         mtlLoader.setResourcePath('./assets/train/');
-        mtlLoader.load('Subway.mtl', (materials) => {
+        mtlLoader.load(`Subway.mtl`, (materials) => {
             materials.preload();
 
             const objLoader = new OBJLoader();
             objLoader.setMaterials(materials);
             objLoader.setPath('./assets/train/');
-            objLoader.load('Subway.obj', (object) => {
+            objLoader.load(`Subway.obj`, (object) => {
                 object.scale.set(0.1, 0.1, 0.1);
                 object.rotation.y = Math.PI;
                 object.position.copy(this.mesh.position);
                 object.position.y = 0.75;
+                object.traverse((child) => {
+                    if (child.isMesh) {
+                        child.material.side = THREE.DoubleSide;
+                        child.castShadow = true;
+                        child.receiveShadow = true;
+                    }
+                });
+                this.game.scene.remove(this.mesh);
+                this.game.scene.add(object);
+                this.mesh = object;
+            });
+        });
+    }
+
+    loadBarrierModel() {
+        const mtlLoader = new MTLLoader();
+        mtlLoader.setPath('./assets/b2/');
+        mtlLoader.setResourcePath('./assets/b2/');
+        mtlLoader.load(`barrier.mtl`, (materials) => {
+            materials.preload();
+
+            const objLoader = new OBJLoader();
+            objLoader.setMaterials(materials);
+            objLoader.setPath('./assets/b2/');
+            objLoader.load(`barrier.obj`, (object) => {
+                object.scale.set(0.3, 0.3, 0.3);
+                object.rotation.y = -Math.PI/2;
+                object.position.copy(this.mesh.position);
+                object.position.y = 1;
                 object.traverse((child) => {
                     if (child.isMesh) {
                         child.material.side = THREE.DoubleSide;
@@ -331,18 +419,46 @@ class Obstacle {
 class TrackSegment {
     constructor(game, z) {
         this.game = game;
-        this.speed = 10; // Move backwards
+        this.speed = 10;
 
         this.mesh = this.createMesh();
-        this.mesh.position.z = -z;
+        this.mesh.position.z = z;
 
         this.game.scene.add(this.mesh);
+
+        this.loadEnvironmentModel();
     }
 
     createMesh() {
-        const geometry = new THREE.BoxGeometry(10, 0.5, 20000);
-        const material = new THREE.MeshStandardMaterial({ color: 0x333333 });
-        return new THREE.Mesh(geometry, material);
+        return new THREE.Group();
+    }
+
+    loadEnvironmentModel() {
+        const loader = new GLTFLoader();
+        loader.setPath('./assets/environment/');
+        loader.load('environment.glb', (gltf) => {
+            const object = gltf.scene;
+            object.scale.set(0.1, 0.1, 0.1);
+            object.position.set(-11.5, -8, 0);
+            object.traverse((child) => {
+                if (child.isMesh) {
+                    child.castShadow = true;
+                    child.receiveShadow = true;
+                    if (child.material) {
+                        child.material.side = THREE.DoubleSide;
+                    }
+                }
+            });
+            this.mesh.add(object);
+            this.setSegmentLength(object);
+        });
+    }
+
+    setSegmentLength(object){
+        const box = new THREE.Box3().setFromObject(object);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        this.game.trackManager.segmentLength = size.z;
     }
 
     update(delta) {
